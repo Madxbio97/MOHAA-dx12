@@ -100,6 +100,7 @@ extern void (APIENTRYP qglUnlockArraysEXT) (void);
 	GLE(void, LoadIdentity, void) \
 	GLE(void, LoadMatrixf, const GLfloat *m) \
 	GLE(void, MatrixMode, GLenum mode) \
+	GLE(void, NormalPointer, GLenum type, GLsizei stride, const GLvoid *ptr) \
 	GLE(void, PopMatrix, void) \
 	GLE(void, PushMatrix, void) \
 	GLE(void, ShadeModel, GLenum mode) \
@@ -113,6 +114,7 @@ extern void (APIENTRYP qglUnlockArraysEXT) (void);
 	GLE(void, DepthRange, GLclampd near_val, GLclampd far_val) \
 	GLE(void, DrawBuffer, GLenum mode) \
 	GLE(void, PolygonMode, GLenum face, GLenum mode) \
+	GLE(void, ReadBuffer, GLenum mode) \
 
 // OpenGL 1.0/1.1 but not OpenGL 3.2 core profile or OpenGL ES 1.x
 #define QGL_DESKTOP_1_1_FIXED_FUNCTION_PROCS \

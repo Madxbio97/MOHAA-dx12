@@ -1,55 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 
-if(POLICY CMP0177)
-    # Policy CMP0177: install() DESTINATION paths are normalized
-    # Introduced in CMake 3.31
-    cmake_policy(SET CMP0177 NEW)
-endif()
+project(mohaa_dx12_wrapper VERSION 0.1.0 LANGUAGES C CXX)
 
-list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
-include(identity)
-
-project(${PROJECT_NAME} VERSION ${PROJECT_VERSION} LANGUAGES C CXX)
-
-option(BUILD_SERVER "Build dedicated server" ON)
-option(BUILD_CLIENT "Build client" ON)
-option(BUILD_RENDERER_GL1 "Build GL1 renderer" ON)
-option(BUILD_RENDERER_GL2 "Build GL2 renderer" OFF)
-option(BUILD_GAME_LIBRARIES "Build game module libraries" ON)
-option(BUILD_GAME_QVMS "Build game module qvms" ON)
-option(BUILD_STANDALONE "Build binaries for standalone games" OFF)
-
-option(USE_RENDERER_DLOPEN "Dynamically load the renderer(s)" ON)
-option(USE_OPENAL "OpenAL audio" ON)
-option(USE_OPENAL_DLOPEN "Dynamically load OpenAL" ON)
-option(USE_HTTP "HTTP download support" ON)
-option(USE_CODEC_VORBIS "Ogg Vorbis support" ON)
-option(USE_CODEC_OPUS "Ogg Opus support" ON)
-option(USE_CODEC_MAD "MP3 support" ON)
-option(USE_VOIP "Voice chat" OFF)
-option(USE_MUMBLE "Mumble support" OFF)
-option(USE_FREETYPE "Freetype font rendering" OFF)
-
-option(USE_INTERNAL_LIBS "Use internally packaged libraries" ON)
-option(USE_INTERNAL_SDL "Use internal SDL binary (if available)" ${USE_INTERNAL_LIBS})
-option(USE_INTERNAL_ZLIB "Use internal copy of zlib" ${USE_INTERNAL_LIBS})
-option(USE_INTERNAL_JPEG "Use internal copy of libjpeg" ${USE_INTERNAL_LIBS})
-option(USE_INTERNAL_OGG "Use internal copy of ogg" ${USE_INTERNAL_LIBS})
-option(USE_INTERNAL_VORBIS "Use internal copy of vorbis" ${USE_INTERNAL_LIBS})
-option(USE_INTERNAL_OPUS "Use internal copy of opus" ${USE_INTERNAL_LIBS})
-option(USE_INTERNAL_MAD "Use internal copy of libmad" ${USE_INTERNAL_LIBS})
-
-# Release build by default, set externally if you want something else
-if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE Release)
-endif()
-
-# Try to enable LTO by default
-include(CheckIPOSupported)
-check_ipo_supported(RESULT IPO_SUPPORTED)
-if(IPO_SUPPORTED)
-    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
-    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG FALSE)
+if(NOT WIN32)
+    message(FATAL_ERROR "renderer_dx12 is Windows-only")
 endif()
 
 set(CMAKE_C_STANDARD 17)
@@ -58,30 +12,92 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_SHARED_LIBRARY_PREFIX "")
 
-set(SOURCE_DIR ${CMAKE_SOURCE_DIR}/code)
+set(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/code")
 
-# Enable unit testing
-include(CTest)
+set(RENDERER_DX12_SOURCES
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_device.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_draw.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_effects.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_3d.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_atmosphere.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_lighting.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_lightgrid.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_materials.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_model.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_models3d.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_modules.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_overlay.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_public.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_scene.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_shaders.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_shadows.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_skins.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_swipe.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_surface_picker.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_transparency.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_world.cpp
+)
 
-if(DEFINED ENV{SOURCE_DATE_EPOCH})
-    string(TIMESTAMP PRODUCT_DATE "%b %d %Y" UTC)
-    add_compile_definitions(PRODUCT_DATE="${PRODUCT_DATE}")
+set(RENDERER_COMMON_SOURCES
+    ${SOURCE_DIR}/renderercommon/puff.c
+    ${SOURCE_DIR}/renderercommon/tr_image_bmp.c
+    ${SOURCE_DIR}/renderercommon/tr_image_jpg.c
+    ${SOURCE_DIR}/renderercommon/tr_image_pcx.c
+    ${SOURCE_DIR}/renderercommon/tr_image_png.c
+    ${SOURCE_DIR}/renderercommon/tr_image_tga.c
+    ${SOURCE_DIR}/renderercommon/tr_noise.c
+    ${SOURCE_DIR}/renderercommon/tr_subs.c
+    ${SOURCE_DIR}/qcommon/q_shared.c
+    ${SOURCE_DIR}/qcommon/q_math.c
+    ${SOURCE_DIR}/corepp/str.cpp
+)
+
+file(GLOB JPEG_SOURCES CONFIGURE_DEPENDS
+    ${SOURCE_DIR}/thirdparty/jpeg-9f/j*.c)
+
+add_library(renderer_dx12 SHARED
+    ${RENDERER_DX12_SOURCES}
+    ${RENDERER_COMMON_SOURCES}
+    ${JPEG_SOURCES})
+
+target_include_directories(renderer_dx12 PRIVATE
+    ${SOURCE_DIR}
+    ${SOURCE_DIR}/rendererdx12
+    ${SOURCE_DIR}/renderercommon
+    ${SOURCE_DIR}/qcommon
+    ${SOURCE_DIR}/corepp
+    ${SOURCE_DIR}/tiki
+    ${SOURCE_DIR}/skeletor
+    ${SOURCE_DIR}/thirdparty/jpeg-9f
+    ${SOURCE_DIR}/thirdparty/SDL2-2.32.8/include)
+
+target_compile_definitions(renderer_dx12 PRIVATE
+    REF_DLL=1
+    USE_RENDERER_DLOPEN
+    USE_INTERNAL_SDL_HEADERS
+    USE_INTERNAL_JPEG)
+
+if(MSVC)
+    target_compile_options(renderer_dx12 PRIVATE /MP)
 endif()
 
-include(compilers/all)
-include(platforms/all)
-include(libraries/all)
-include(deploy/all)
+target_link_libraries(renderer_dx12 PRIVATE
+    ${SOURCE_DIR}/thirdparty/libs/win64/SDL2main.lib
+    ${SOURCE_DIR}/thirdparty/libs/win64/SDL2.lib
+    d3d12
+    dxgi
+    dxguid
+    d3dcompiler
+    ws2_32
+    winmm
+    psapi
+    dbghelp)
 
-include(version)
+set_target_properties(renderer_dx12 PROPERTIES
+    OUTPUT_NAME "renderer_dx12"
+    VERSION "${PROJECT_VERSION}"
+    WINDOWS_EXPORT_ALL_SYMBOLS OFF)
 
-include(server)
-include(renderer_gl1)
-include(renderer_gl2)
-include(client)
-include(basegame)
-#include(missionpack)
-include(launcher)
-
-include(post_configure)
-#include(installer)
+install(TARGETS renderer_dx12
+    RUNTIME DESTINATION .
+    LIBRARY DESTINATION .)

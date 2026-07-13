@@ -531,15 +531,32 @@ void str::SkipPath()
 
 void str::snprintf(char *dst, int size, const char *fmt, ...)
 {
-    char    buffer[0x10000];
+    char   *buffer;
     int     len;
     va_list argptr;
 
+    if (!dst || size <= 0) {
+        return;
+    }
+
+    buffer = (char *)malloc(0x10000);
+    if (!buffer) {
+        dst[0] = '\0';
+        return;
+    }
+
     va_start(argptr, fmt);
-    len = vsnprintf(buffer, sizeof(buffer), fmt, argptr);
+    len = vsnprintf(buffer, 0x10000, fmt, argptr);
     va_end(argptr);
 
+    if (len < 0) {
+        buffer[0] = '\0';
+    } else {
+        buffer[0xffff] = '\0';
+    }
     strncpy(dst, buffer, size - 1);
+    dst[size - 1] = '\0';
+    free(buffer);
 }
 
 void str::strip(void)
