@@ -18,6 +18,12 @@ cmake --build --preset windows-x64-release
 
 The resulting DLL is written to `build/windows-x64/Release/renderer_dx12.dll`.
 
+## Renderer diagnostics
+
+Press `Delete` in game to toggle the DirectX 12 diagnostics overlay. In addition to draw and visibility counters, it reports presentation time, GPU fence waits, rendered versus active shadow maps, cached light queries, and collision traces.
+
+The main frame-pacing controls are `r_dx12ShadowStagger`, `r_dx12DynamicShadowUpdateRate`, `r_dx12LightOcclusion`, and `r_dx12LightTraceBudget`. Their defaults retain shadows and occlusion while bounding expensive work; setting `r_dx12ShadowStagger 0` or `r_dx12DynamicShadowUpdateRate 1` restores per-frame shadow refreshes.
+
 ## Branches and releases
 
 - `main` contains released code.
