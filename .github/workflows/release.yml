@@ -9,10 +9,10 @@ permissions:
 
 jobs:
   windows-x64-release:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - name: Check out sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure
         run: cmake --preset windows-x64
