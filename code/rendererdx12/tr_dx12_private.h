@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tr_dx12_utils.h"
+#include "tr_dx12_light_query_cache.h"
 
 #include "../qcommon/qfiles.h"
 
@@ -244,6 +245,8 @@ struct dx12_frame_stats_t {
     int fpsFrames = 0;
     float fps = 0.0f;
     float frameMs = 0.0f;
+    float presentMs = 0.0f;
+    float gpuWaitMs = 0.0f;
     UINT64 frameNumber = 0;
     int drawCalls2D = 0;
     int drawCallsWorld = 0;
@@ -278,6 +281,10 @@ struct dx12_frame_stats_t {
     int dynamicBoneCacheMisses = 0;
     int dynamicLights = 0;
     int shadowMaps = 0;
+    int shadowPasses = 0;
+    int lightQueries = 0;
+    int lightQueryCacheHits = 0;
+    int lightTraceTests = 0;
 };
 
 struct dx12_state_t {
@@ -502,6 +509,7 @@ void DX12_AddModelLightcastersToScene(const refdef_t *fd);
 void DX12_RenderModelEntities(const refdef_t *fd);
 void DX12_RenderEffectEntities(const refdef_t *fd);
 void DX12_ApplyLighting(const refdef_t *fd);
+void DX12_GetActiveSunDirection(vec3_t direction);
 void DX12_RenderSkyAndFog(const refdef_t *fd);
 qboolean DX12_SetSkyShader(const char *shaderName);
 void DX12_RenderShadows(const refdef_t *fd);

@@ -843,9 +843,9 @@ static qboolean DX12_Create2DPipeline()
     shadowBlendDesc.RenderTarget[0].RenderTargetWriteMask = 0;
     D3D12_RASTERIZER_DESC shadowRasterDesc = rasterDesc;
     shadowRasterDesc.CullMode = D3D12_CULL_MODE_BACK;
-    shadowRasterDesc.DepthBias = 1800;
-    shadowRasterDesc.DepthBiasClamp = 0.001f;
-    shadowRasterDesc.SlopeScaledDepthBias = 1.75f;
+    shadowRasterDesc.DepthBias = 700;
+    shadowRasterDesc.DepthBiasClamp = 0.00035f;
+    shadowRasterDesc.SlopeScaledDepthBias = 1.10f;
     D3D12_DEPTH_STENCIL_DESC shadowDepthDesc = {};
     shadowDepthDesc.DepthEnable = TRUE;
     shadowDepthDesc.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
@@ -1057,8 +1057,13 @@ static void DX12_MoveToNextFrame()
         dx12.frameIndex = dx12.swapChain->GetCurrentBackBufferIndex();
 
         if (dx12.fence->GetCompletedValue() < dx12.fenceValues[dx12.frameIndex]) {
+            const Uint64 waitStart = SDL_GetPerformanceCounter();
             dx12.fence->SetEventOnCompletion(dx12.fenceValues[dx12.frameIndex], dx12.fenceEvent);
             WaitForSingleObject(dx12.fenceEvent, INFINITE);
+            const Uint64 frequency = SDL_GetPerformanceFrequency();
+            if (frequency > 0) {
+                dx12_stats.gpuWaitMs += (float)((double)(SDL_GetPerformanceCounter() - waitStart) * 1000.0 / (double)frequency);
+            }
         }
 
         dx12.fenceValues[dx12.frameIndex] = currentFenceValue + 1;
@@ -1466,7 +1471,6 @@ void DX12_EndFrame()
     }
 
     DX12_EndRenderModulesFrame();
-    DX12_EndFrameStats();
     DX12_DrawDiagnosticsOverlay();
 
     D3D12_RESOURCE_BARRIER barrier = {};
@@ -1483,10 +1487,17 @@ void DX12_EndFrame()
     dx12.queue->ExecuteCommandLists(1, lists);
 
     const UINT syncInterval = (r_swapInterval && r_swapInterval->integer > 0) ? 1u : 0u;
+    const Uint64 presentStart = SDL_GetPerformanceCounter();
     dx12.swapChain->Present(syncInterval, 0);
+    const Uint64 performanceFrequency = SDL_GetPerformanceFrequency();
+    dx12_stats.presentMs = performanceFrequency > 0
+        ? (float)((double)(SDL_GetPerformanceCounter() - presentStart) * 1000.0 / (double)performanceFrequency)
+        : 0.0f;
 
     dx12.frameOpen = false;
+    dx12_stats.gpuWaitMs = 0.0f;
     DX12_MoveToNextFrame();
+    DX12_EndFrameStats();
 }
 
 const char *DX12_GraphicsInfo()

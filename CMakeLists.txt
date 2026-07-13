@@ -23,6 +23,7 @@ set(RENDERER_DX12_SOURCES
     ${SOURCE_DIR}/rendererdx12/tr_dx12_3d.cpp
     ${SOURCE_DIR}/rendererdx12/tr_dx12_atmosphere.cpp
     ${SOURCE_DIR}/rendererdx12/tr_dx12_lighting.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_light_query_cache.cpp
     ${SOURCE_DIR}/rendererdx12/tr_dx12_lightgrid.cpp
     ${SOURCE_DIR}/rendererdx12/tr_dx12_materials.cpp
     ${SOURCE_DIR}/rendererdx12/tr_dx12_model.cpp
@@ -112,6 +113,8 @@ install(TARGETS renderer_dx12
 if(BUILD_TESTING)
     add_executable(dx12_utils_tests
         ${SOURCE_DIR}/rendererdx12/tests/tr_dx12_utils_tests.cpp
+        ${SOURCE_DIR}/rendererdx12/tr_dx12_light_query_cache.cpp
+        ${SOURCE_DIR}/rendererdx12/tr_dx12_shaders.cpp
         ${SOURCE_DIR}/rendererdx12/tr_dx12_utils.cpp)
     target_include_directories(dx12_utils_tests PRIVATE ${RENDERER_INCLUDE_DIRS})
     target_compile_definitions(dx12_utils_tests PRIVATE
@@ -120,5 +123,6 @@ if(BUILD_TESTING)
     if(MSVC)
         target_compile_options(dx12_utils_tests PRIVATE /W4 /permissive- /wd4201 /wd4458)
     endif()
+    target_link_libraries(dx12_utils_tests PRIVATE d3dcompiler)
     add_test(NAME dx12_utils COMMAND dx12_utils_tests)
 endif()
