@@ -18,21 +18,6 @@ enum dx12_shader_alpha_gen_t {
     DX12_SHADER_ALPHA_SCOORD = 6
 };
 
-void DX12_CopyString(char *dest, size_t destSize, const char *src)
-{
-    if (!dest || destSize == 0) {
-        return;
-    }
-
-    if (!src) {
-        dest[0] = '\0';
-        return;
-    }
-
-    strncpy(dest, src, destSize - 1);
-    dest[destSize - 1] = '\0';
-}
-
 static char *DX12_ParseToken(char **data, char *token, size_t tokenSize)
 {
     char *p;

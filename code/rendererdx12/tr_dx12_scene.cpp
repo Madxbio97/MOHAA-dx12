@@ -104,7 +104,9 @@ qboolean DX12_AddPolyToScene(qhandle_t hShader, int numVerts, const polyVert_t *
     if (!verts || numVerts < 3) {
         return qfalse;
     }
-    if (dx12_numScenePolys >= DX12_MAX_SCENE_POLYS || dx12_numSceneVerts + numVerts > DX12_MAX_SCENE_VERTS) {
+    if (dx12_numScenePolys >= DX12_MAX_SCENE_POLYS ||
+        dx12_numSceneVerts > DX12_MAX_SCENE_VERTS ||
+        numVerts > DX12_MAX_SCENE_VERTS - dx12_numSceneVerts) {
         ri.Printf(PRINT_WARNING, "DX12: exceeded scene poly budget\n");
         return qfalse;
     }
