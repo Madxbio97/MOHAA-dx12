@@ -20,7 +20,7 @@ All notable changes are documented here. This project follows [Semantic Versioni
 
 ### Fixed
 
-- Kept water-reflection layers visible at every camera distance and angle, and rendered them after the upper water layers.
+- Kept water-reflection layers visible at every camera distance and angle, rendered them after the upper water layers, and decoupled their planar mirror projection from scene geometry normals.
 - Prevented integer overflow from bypassing scene vertex and GPU upload capacity checks.
 - Removed unsafe bounded string copies from the font-loading path.
 - Corrected legacy shadow bias defaults that detached shadows from their casters.
