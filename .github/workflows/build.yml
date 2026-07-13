@@ -1,0 +1,31 @@
+name: Build
+
+on:
+  push:
+    branches: [main, develop, "feature/**", "fix/**", "release/**", "hotfix/**"]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64-release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake --preset windows-x64
+
+      - name: Build Release
+        run: cmake --build --preset windows-x64-release
+
+      - name: Upload renderer
+        uses: actions/upload-artifact@v4
+        with:
+          name: renderer-dx12-windows-x64
+          path: build/windows-x64/Release/renderer_dx12.dll
+          if-no-files-found: error

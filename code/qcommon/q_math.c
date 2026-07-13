@@ -4317,7 +4317,6 @@ float PointToSegmentDistanceSquared(const vec3_t origin, const vec3_t a, const v
 	distSqr = DotProduct(delta, final);
 	if (distSqr > 0) {
 		float deltaDistSqr = VectorLengthSquared(delta);
-		vec3_t final;
 
 		if (distSqr < deltaDistSqr) {
 			vec3_t tmp;

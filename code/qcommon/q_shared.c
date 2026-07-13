@@ -397,6 +397,10 @@ int COM_Compress( char *data_p ) {
 	int c;
 	qboolean newline = qfalse, whitespace = qfalse;
 
+	if (!data_p) {
+		return 0;
+	}
+
 	in = out = data_p;
 	if (in) {
 		while ((c = *in) != 0) {
@@ -1188,10 +1192,17 @@ void Q_strncpyz( char *dest, const char *src, size_t destsize ) {
 
     if ( !src ) {
         Com_Error( ERR_FATAL, "Q_strncpyz: NULL src" );
+        return;
     }
 
     if ( destsize < 1 ) {
         Com_Error( ERR_FATAL, "Q_strncpyz: destsize < 1" );
+        return;
+    }
+
+    if ( !dest ) {
+        Com_Error( ERR_FATAL, "Q_strncpyz: NULL dest" );
+        return;
     }
 
     if ( dest == src ) {
@@ -1343,7 +1354,7 @@ qboolean Q_strreplace(char *dest, int destsize, const char *find, const char *re
 {
 	size_t		lstart, lfind, lreplace, lend;
 	char		*s;
-	char		backup[32000];	// big, but small enough to fit in PPC stack
+	MAC_STATIC char		backup[32000];	// big, but small enough to fit in PPC stack
 
 	lend = strlen(dest);
 	if(lend >= destsize)
@@ -1402,6 +1413,9 @@ char *Q_CleanStr( char *string ) {
 
 	s = string;
 	d = string;
+	if (!s) {
+		return string;
+	}
 	while ((c = *s) != 0 ) {
 		if ( Q_IsColorString( s ) ) {
 			s++;
@@ -1871,8 +1885,8 @@ Info_RemoveKey_Big
 */
 void Info_RemoveKey_Big( char *s, const char *key ) {
 	char	*start;
-	char	pkey[BIG_INFO_KEY];
-	char	value[BIG_INFO_VALUE];
+	MAC_STATIC char	pkey[BIG_INFO_KEY];
+	MAC_STATIC char	value[BIG_INFO_VALUE];
 	char	*o;
 
 	if ( strlen( s ) >= BIG_INFO_STRING ) {
@@ -2161,6 +2175,7 @@ int Com_AddToGrowList(growList_t * list, void *data)
 	if(!list->elements)
 	{
 		Com_Error(ERR_DROP, "Growlist alloc failed");
+		return -1;
 	}
 
 	Com_Memcpy(list->elements, old, list->currentElements * sizeof(void *));
