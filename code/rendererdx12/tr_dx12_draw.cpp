@@ -83,7 +83,7 @@ void DX12_DrawStretchPic(float x, float y, float w, float h, float s1, float t1,
     }
 
     const UINT bytesNeeded = (UINT)sizeof(dx12_vertex_t) * 4u;
-    if (dx12.vertexOffset + bytesNeeded > (UINT)(sizeof(dx12_vertex_t) * 4u * DX12_MAX_QUADS)) {
+    if (!DX12_FrameUploadFits(bytesNeeded)) {
         return;
     }
 
@@ -245,8 +245,8 @@ static void DX12_DrawTriangleListOne(qhandle_t hShader, const dx12_vertex_t *src
         return;
     }
 
-    const UINT bytesNeeded = (UINT)sizeof(dx12_vertex_t) * (UINT)numVerts;
-    if (dx12.vertexOffset + bytesNeeded > (UINT)(sizeof(dx12_vertex_t) * 4u * DX12_MAX_QUADS)) {
+    UINT bytesNeeded = 0;
+    if (!DX12_ComputeUploadSize((size_t)numVerts, sizeof(dx12_vertex_t), &bytesNeeded) || !DX12_FrameUploadFits(bytesNeeded)) {
         return;
     }
 
@@ -376,8 +376,8 @@ void DX12_DrawSkyTriangleList(qhandle_t hShader, const dx12_vertex_t *srcVerts, 
         return;
     }
 
-    const UINT bytesNeeded = (UINT)sizeof(dx12_vertex_t) * (UINT)numVerts;
-    if (dx12.vertexOffset + bytesNeeded > (UINT)(sizeof(dx12_vertex_t) * 4u * DX12_MAX_QUADS)) {
+    UINT bytesNeeded = 0;
+    if (!DX12_ComputeUploadSize((size_t)numVerts, sizeof(dx12_vertex_t), &bytesNeeded) || !DX12_FrameUploadFits(bytesNeeded)) {
         return;
     }
 
@@ -446,8 +446,8 @@ static void DX12_DrawWorldSpaceTriangleListOne(const refdef_t *fd, qhandle_t hSh
         return;
     }
 
-    const UINT bytesNeeded = (UINT)sizeof(dx12_vertex_t) * (UINT)numVerts;
-    if (dx12.vertexOffset + bytesNeeded > (UINT)(sizeof(dx12_vertex_t) * 4u * DX12_MAX_QUADS)) {
+    UINT bytesNeeded = 0;
+    if (!DX12_ComputeUploadSize((size_t)numVerts, sizeof(dx12_vertex_t), &bytesNeeded) || !DX12_FrameUploadFits(bytesNeeded)) {
         return;
     }
 

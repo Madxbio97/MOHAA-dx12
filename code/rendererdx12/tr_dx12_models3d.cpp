@@ -1620,35 +1620,6 @@ static qboolean DX12_GpuSkinningEnabled()
     return (r_dx12GpuSkinning && r_dx12GpuSkinning->integer) ? qtrue : qfalse;
 }
 
-static UINT DX12_FrameUploadCapacity()
-{
-    return (UINT)(sizeof(dx12_vertex_t) * 4u * DX12_MAX_QUADS);
-}
-
-static UINT DX12_AlignUploadOffset(UINT offset, UINT alignment)
-{
-    if (alignment <= 1) {
-        return offset;
-    }
-    return (offset + alignment - 1u) & ~(alignment - 1u);
-}
-
-static qboolean DX12_AllocateFrameUpload(UINT bytes, UINT alignment, UINT *offset, byte **mapped)
-{
-    if (!offset || !mapped || !dx12.vertexMapped[dx12.frameIndex]) {
-        return qfalse;
-    }
-    const UINT alignedOffset = DX12_AlignUploadOffset(dx12.vertexOffset, alignment);
-    if (bytes == 0 || alignedOffset + bytes > DX12_FrameUploadCapacity()) {
-        return qfalse;
-    }
-
-    *offset = alignedOffset;
-    *mapped = dx12.vertexMapped[dx12.frameIndex] + alignedOffset;
-    dx12.vertexOffset = alignedOffset + bytes;
-    return qtrue;
-}
-
 static void DX12_BuildGpuSkinPalette(const refEntity_t *ent, const dtiki_t *tiki, const skelBoneCache_t *bones, dx12_skin_bone_palette_t *palette)
 {
     if (!ent || !bones || !palette) {
@@ -2220,10 +2191,16 @@ static qboolean DX12_UploadGpuSkinnedSurface(
     byte *vertexMapped = NULL;
     byte *indexMapped = NULL;
 
-    if (!DX12_AllocateFrameUpload((UINT)((size_t)renderCount * sizeof(dx12_skinned_vertex_t)), 16u, &vertexOffset, &vertexMapped)) {
+    UINT vertexBytes = 0;
+    UINT indexBytes = 0;
+    if (!DX12_ComputeUploadSize((size_t)renderCount, sizeof(dx12_skinned_vertex_t), &vertexBytes) ||
+        !DX12_ComputeUploadSize(indexes.size(), sizeof(UINT), &indexBytes)) {
         return qfalse;
     }
-    if (!DX12_AllocateFrameUpload((UINT)(indexes.size() * sizeof(UINT)), 4u, &indexOffset, &indexMapped)) {
+    if (!DX12_AllocateFrameUpload(vertexBytes, 16u, &vertexOffset, &vertexMapped)) {
+        return qfalse;
+    }
+    if (!DX12_AllocateFrameUpload(indexBytes, 4u, &indexOffset, &indexMapped)) {
         return qfalse;
     }
 
@@ -2239,10 +2216,10 @@ static qboolean DX12_UploadGpuSkinnedSurface(
     memcpy(indexMapped, indexes.data(), indexes.size() * sizeof(UINT));
 
     upload->vbv.BufferLocation = dx12.vertexUpload[dx12.frameIndex]->GetGPUVirtualAddress() + vertexOffset;
-    upload->vbv.SizeInBytes = (UINT)((size_t)renderCount * sizeof(dx12_skinned_vertex_t));
+    upload->vbv.SizeInBytes = vertexBytes;
     upload->vbv.StrideInBytes = sizeof(dx12_skinned_vertex_t);
     upload->ibv.BufferLocation = dx12.vertexUpload[dx12.frameIndex]->GetGPUVirtualAddress() + indexOffset;
-    upload->ibv.SizeInBytes = (UINT)(indexes.size() * sizeof(UINT));
+    upload->ibv.SizeInBytes = indexBytes;
     upload->ibv.Format = DXGI_FORMAT_R32_UINT;
     upload->paletteGpuAddress = paletteGpuAddress;
     upload->numIndexes = (int)indexes.size();
@@ -2368,8 +2345,8 @@ static void DX12_DrawDynamicSurface(
         return;
     }
 
-    const UINT bytesNeeded = (UINT)(indexes.size() * sizeof(dx12_vertex_t));
-    if (dx12.vertexOffset + bytesNeeded > (UINT)(sizeof(dx12_vertex_t) * 4u * DX12_MAX_QUADS)) {
+    UINT bytesNeeded = 0;
+    if (!DX12_ComputeUploadSize(indexes.size(), sizeof(dx12_vertex_t), &bytesNeeded) || !DX12_FrameUploadFits(bytesNeeded)) {
         return;
     }
 
@@ -2454,8 +2431,8 @@ static void DX12_DrawDynamicSurfaceShadow(const std::vector<dx12_vertex_t> &surf
         return;
     }
 
-    const UINT bytesNeeded = (UINT)(indexes.size() * sizeof(dx12_vertex_t));
-    if (dx12.vertexOffset + bytesNeeded > (UINT)(sizeof(dx12_vertex_t) * 4u * DX12_MAX_QUADS)) {
+    UINT bytesNeeded = 0;
+    if (!DX12_ComputeUploadSize(indexes.size(), sizeof(dx12_vertex_t), &bytesNeeded) || !DX12_FrameUploadFits(bytesNeeded)) {
         return;
     }
 

@@ -3325,8 +3325,8 @@ static void DX12_FlushBrushModelShadowBatch(dx12_vertex_t *verts, int *numVerts)
         return;
     }
 
-    const UINT bytesNeeded = (UINT)sizeof(dx12_vertex_t) * (UINT)(*numVerts);
-    if (dx12.vertexOffset + bytesNeeded > (UINT)(sizeof(dx12_vertex_t) * 4u * DX12_MAX_QUADS)) {
+    UINT bytesNeeded = 0;
+    if (!DX12_ComputeUploadSize((size_t)*numVerts, sizeof(dx12_vertex_t), &bytesNeeded) || !DX12_FrameUploadFits(bytesNeeded)) {
         *numVerts = 0;
         return;
     }

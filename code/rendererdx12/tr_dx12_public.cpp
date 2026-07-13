@@ -1,4 +1,4 @@
-#include "tr_dx12_local.h"
+#include "tr_dx12_utils.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -594,7 +594,7 @@ static fontheader_sgl_t *DX12_LoadFontSgl(const char *name)
 
     header = &dx12_fontSgl[dx12_numFontSgl];
     memset(header, 0, sizeof(*header));
-    strncpy(header->name, name, sizeof(header->name) - 1);
+    DX12_CopyString(header->name, sizeof(header->name), name);
     for (int i = 0; i < 256; i++) {
         header->indirection[i] = -1;
     }
@@ -1019,7 +1019,7 @@ static fontheader_t *RE_LoadFont(const char *name)
             return NULL;
         }
 
-        strncpy(header->name, name, sizeof(header->name) - 1);
+        DX12_CopyString(header->name, sizeof(header->name), name);
         dx12_numFonts++;
         return header;
     }
@@ -1168,7 +1168,7 @@ static fontheader_t *RE_LoadFont(const char *name)
         return NULL;
     }
 
-    strncpy(header->name, name, sizeof(header->name) - 1);
+    DX12_CopyString(header->name, sizeof(header->name), name);
     dx12_numFonts++;
     return header;
 }

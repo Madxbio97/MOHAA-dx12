@@ -14,6 +14,8 @@ set(CMAKE_SHARED_LIBRARY_PREFIX "")
 
 set(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/code")
 
+include(CTest)
+
 set(RENDERER_DX12_SOURCES
     ${SOURCE_DIR}/rendererdx12/tr_dx12_device.cpp
     ${SOURCE_DIR}/rendererdx12/tr_dx12_draw.cpp
@@ -35,6 +37,7 @@ set(RENDERER_DX12_SOURCES
     ${SOURCE_DIR}/rendererdx12/tr_dx12_swipe.cpp
     ${SOURCE_DIR}/rendererdx12/tr_dx12_surface_picker.cpp
     ${SOURCE_DIR}/rendererdx12/tr_dx12_transparency.cpp
+    ${SOURCE_DIR}/rendererdx12/tr_dx12_utils.cpp
     ${SOURCE_DIR}/rendererdx12/tr_dx12_world.cpp
 )
 
@@ -60,7 +63,7 @@ add_library(renderer_dx12 SHARED
     ${RENDERER_COMMON_SOURCES}
     ${JPEG_SOURCES})
 
-target_include_directories(renderer_dx12 PRIVATE
+set(RENDERER_INCLUDE_DIRS
     ${SOURCE_DIR}
     ${SOURCE_DIR}/rendererdx12
     ${SOURCE_DIR}/renderercommon
@@ -71,6 +74,8 @@ target_include_directories(renderer_dx12 PRIVATE
     ${SOURCE_DIR}/thirdparty/jpeg-9f
     ${SOURCE_DIR}/thirdparty/SDL2-2.32.8/include)
 
+target_include_directories(renderer_dx12 PRIVATE ${RENDERER_INCLUDE_DIRS})
+
 target_compile_definitions(renderer_dx12 PRIVATE
     REF_DLL=1
     USE_RENDERER_DLOPEN
@@ -79,6 +84,8 @@ target_compile_definitions(renderer_dx12 PRIVATE
 
 if(MSVC)
     target_compile_options(renderer_dx12 PRIVATE /MP)
+    set_source_files_properties(${RENDERER_DX12_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "/W4;/permissive-;/wd4201;/wd4458")
 endif()
 
 target_link_libraries(renderer_dx12 PRIVATE
@@ -101,3 +108,17 @@ set_target_properties(renderer_dx12 PROPERTIES
 install(TARGETS renderer_dx12
     RUNTIME DESTINATION .
     LIBRARY DESTINATION .)
+
+if(BUILD_TESTING)
+    add_executable(dx12_utils_tests
+        ${SOURCE_DIR}/rendererdx12/tests/tr_dx12_utils_tests.cpp
+        ${SOURCE_DIR}/rendererdx12/tr_dx12_utils.cpp)
+    target_include_directories(dx12_utils_tests PRIVATE ${RENDERER_INCLUDE_DIRS})
+    target_compile_definitions(dx12_utils_tests PRIVATE
+        REF_DLL=1
+        USE_INTERNAL_SDL_HEADERS)
+    if(MSVC)
+        target_compile_options(dx12_utils_tests PRIVATE /W4 /permissive- /wd4201 /wd4458)
+    endif()
+    add_test(NAME dx12_utils COMMAND dx12_utils_tests)
+endif()

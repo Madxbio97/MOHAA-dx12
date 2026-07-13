@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tr_dx12_local.h"
+#include "tr_dx12_utils.h"
 
 #include "../qcommon/qfiles.h"
 
@@ -430,7 +430,6 @@ qboolean DX12_Check(HRESULT hr, const char *what);
 D3D12_HEAP_PROPERTIES DX12_HeapProperties(D3D12_HEAP_TYPE type);
 D3D12_RESOURCE_DESC DX12_BufferDesc(UINT64 size);
 void DX12_SignalAndWait();
-void DX12_CopyString(char *dest, size_t destSize, const char *src);
 
 qboolean DX12_CreateTexture(dx12_material_t *material, const byte *rgba, int width, int height);
 dx12_material_t *DX12_MaterialForHandle(qhandle_t handle);
