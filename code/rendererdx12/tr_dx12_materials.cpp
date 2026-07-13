@@ -341,6 +341,27 @@ static qboolean DX12_IsReflectionImage(const char *path)
             DX12_PathContainsNoCase(path, "chrome")) ? qtrue : qfalse;
 }
 
+static qboolean DX12_NameSuggestsWater(const char *name)
+{
+    static const char *const hints[] = {
+        "water",
+        "liquid",
+        "ocean",
+        "river",
+        "pool",
+        "pond",
+        "canal",
+        "fountain"
+    };
+
+    for (size_t i = 0; i < sizeof(hints) / sizeof(hints[0]); i++) {
+        if (DX12_PathContainsNoCase(name, hints[i])) {
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
 static qboolean DX12_NameSuggestsDepthBias(const char *name)
 {
     static const char *const hints[] = {
@@ -445,6 +466,7 @@ struct dx12_shader_stage_candidate_t {
     qboolean depthEqual;
     qboolean envTexGen;
     qboolean forceOpaque;
+    qboolean waterReflection;
     float alphaScale;
     dx12_blend_mode_t blendMode;
     int tcGen;
@@ -554,6 +576,7 @@ static void DX12_AddShaderAliasLayer(dx12_shader_alias_t *alias, const dx12_shad
     layer->depthBias = (depthBias || DX12_NameSuggestsDepthBias(stage->imageName)) ? true : false;
     layer->twoSided = twoSided ? true : false;
     layer->forceOpaque = stage->forceOpaque ? true : false;
+    layer->waterReflection = stage->waterReflection ? true : false;
     layer->tcGen = stage->tcGen;
     layer->tcScaleS = stage->tcScaleS;
     layer->tcScaleT = stage->tcScaleT;
@@ -656,6 +679,7 @@ static void DX12_CopyStageScriptParamsToAlias(dx12_shader_alias_t *alias, const 
     alias->alphaGenParams[0] = stage->alphaGenParams[0];
     alias->alphaGenParams[1] = stage->alphaGenParams[1];
     alias->alphaGenParams[2] = stage->alphaGenParams[2];
+    alias->waterReflection = stage->waterReflection ? true : false;
 }
 
 static void DX12_ApplyAliasScriptParamsToMaterial(dx12_material_t *material, const dx12_shader_alias_t *alias)
@@ -686,6 +710,7 @@ static void DX12_ApplyAliasScriptParamsToMaterial(dx12_material_t *material, con
     material->alphaGenParams[0] = alias->alphaGenParams[0];
     material->alphaGenParams[1] = alias->alphaGenParams[1];
     material->alphaGenParams[2] = alias->alphaGenParams[2];
+    material->waterReflection = alias->waterReflection;
 }
 
 static void DX12_ApplyLayerScriptParamsToMaterial(dx12_material_t *material, const dx12_shader_alias_layer_t *layer)
@@ -716,6 +741,7 @@ static void DX12_ApplyLayerScriptParamsToMaterial(dx12_material_t *material, con
     material->alphaGenParams[0] = layer->alphaGenParams[0];
     material->alphaGenParams[1] = layer->alphaGenParams[1];
     material->alphaGenParams[2] = layer->alphaGenParams[2];
+    material->waterReflection = layer->waterReflection;
 }
 
 static void DX12_SetShaderStageImage(dx12_shader_stage_candidate_t *stage, const char *imageName)
@@ -803,6 +829,7 @@ static void DX12_ParseShaderBlock(const char *shaderName, char **data)
     int bestScore = -1000000;
     int depth = 1;
     qboolean inStage = qfalse;
+    qboolean waterSurface = DX12_NameSuggestsWater(shaderName);
     int shaderSpriteType = DX12_SPRITE_PARALLEL;
     float shaderSpriteScale = 1.0f;
 
@@ -1095,7 +1122,9 @@ static void DX12_ParseShaderBlock(const char *shaderName, char **data)
             }
         } else if (_stricmp(token, "surfaceparm") == 0) {
             if (DX12_ParseToken(data, value, sizeof(value))) {
-                (void)value;
+                if (_stricmp(value, "water") == 0 || _stricmp(value, "liquid") == 0) {
+                    waterSurface = qtrue;
+                }
             }
         } else if (_stricmp(token, "spritegen") == 0) {
             if (DX12_ParseToken(data, value, sizeof(value))) {
@@ -1137,11 +1166,37 @@ static void DX12_ParseShaderBlock(const char *shaderName, char **data)
         bestScore = 0;
     }
 
-    bestStage.spriteType = shaderSpriteType;
-    bestStage.spriteScale = shaderSpriteScale;
     for (int i = 0; i < stageCount; i++) {
+        stages[i].waterReflection =
+            (waterSurface && (stages[i].envTexGen || DX12_IsReflectionImage(stages[i].imageName))) ? qtrue : qfalse;
         stages[i].spriteType = shaderSpriteType;
         stages[i].spriteScale = shaderSpriteScale;
+    }
+
+    if (bestStageIndex >= 0 && bestStageIndex < stageCount) {
+        bestStage = stages[bestStageIndex];
+    } else {
+        bestStage.waterReflection =
+            (waterSurface && (bestStage.envTexGen || DX12_IsReflectionImage(bestStage.imageName))) ? qtrue : qfalse;
+        bestStage.spriteType = shaderSpriteType;
+        bestStage.spriteScale = shaderSpriteScale;
+    }
+
+    // A water reflection must remain an overlay. If an unusual script scores it as
+    // the base stage, prefer any regular water stage so the reflection can draw last.
+    if (bestStage.waterReflection) {
+        int nonReflectionScore = -1000000;
+        for (int i = 0; i < stageCount; i++) {
+            if (stages[i].waterReflection) {
+                continue;
+            }
+            const int stageScore = DX12_ShaderStageScore(&stages[i], editorImage);
+            if (stageScore > nonReflectionScore) {
+                bestStage = stages[i];
+                bestStageIndex = i;
+                nonReflectionScore = stageScore;
+            }
+        }
     }
 
     if (bestStage.whiteImage && bestStage.imageName[0] == '\0' && editorImage[0] != '\0') {
@@ -2276,7 +2331,7 @@ void DX12_BindMaterial(qhandle_t hShader)
         (float)material->alphaGenMode,
         material->alphaGenParams[0],
         material->alphaGenParams[1],
-        material->alphaGenParams[2],
+        material->waterReflection ? 1.0f : 0.0f, // materialParams4.w: stable water-reflection flag
         material->tcOffsetS,
         material->tcOffsetT,
         material->tcTurbBase,
@@ -2446,16 +2501,23 @@ static void DX12_AttachShaderAliasLayers(qhandle_t baseHandle, const char *shade
     }
 
     base->layerCount = 0;
-    for (int i = 0; i < alias->layerCount && base->layerCount < (int)DX12_MAX_MATERIAL_LAYERS; i++) {
-        const qhandle_t layerHandle = DX12_CreateShaderLayerMaterial(shaderName, i, &alias->layers[i]);
-        if (!layerHandle || layerHandle == baseHandle) {
-            continue;
+    for (int pass = 0; pass < 2; pass++) {
+        const bool reflectionPass = (pass == 1);
+        for (int i = 0; i < alias->layerCount && base->layerCount < (int)DX12_MAX_MATERIAL_LAYERS; i++) {
+            if (alias->layers[i].waterReflection != reflectionPass) {
+                continue;
+            }
+
+            const qhandle_t layerHandle = DX12_CreateShaderLayerMaterial(shaderName, i, &alias->layers[i]);
+            if (!layerHandle || layerHandle == baseHandle) {
+                continue;
+            }
+            base = DX12_MaterialForHandle(baseHandle);
+            if (!base) {
+                return;
+            }
+            base->layerHandles[base->layerCount++] = layerHandle;
         }
-        base = DX12_MaterialForHandle(baseHandle);
-        if (!base) {
-            return;
-        }
-        base->layerHandles[base->layerCount++] = layerHandle;
     }
 }
 
