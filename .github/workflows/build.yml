@@ -23,6 +23,9 @@ jobs:
       - name: Build Release
         run: cmake --build --preset windows-x64-release
 
+      - name: Test Release
+        run: ctest --test-dir build/windows-x64 -C Release --output-on-failure
+
       - name: Upload renderer
         uses: actions/upload-artifact@v7
         with:
