@@ -97,8 +97,8 @@ public:
     str(const long long num);
     str(const unsigned long long num);
 
-    str(str&& string);
-    str& operator=(str&& string);
+    str(str&& string) noexcept;
+    str& operator=(str&& string) noexcept;
 
     size_t      length(void) const;
     const char *c_str(void) const;
@@ -403,13 +403,13 @@ inline const char *str::c_str(void) const
     }
 }
 
-inline str::str(str&& string)
+inline str::str(str&& string) noexcept
     : m_data(string.m_data)
 {
     string.m_data = NULL;
 }
 
-inline str& str::operator=(str&& string)
+inline str& str::operator=(str&& string) noexcept
 {
     if (m_data) {
         m_data->DelRef();

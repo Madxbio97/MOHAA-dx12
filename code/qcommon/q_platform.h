@@ -74,7 +74,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define QDECL
 #define QCALL
 
-#define	MAC_STATIC
+#define	MAC_STATIC static
 
 //================================================================= WIN64/32 ===
 
