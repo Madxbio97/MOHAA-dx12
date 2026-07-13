@@ -136,13 +136,22 @@ static cvar_t *r_dx12Atmosphere = NULL;
 static cvar_t *r_dx12AtmosphereFogScale = NULL;
 static cvar_t *r_dx12LightBloom = NULL;
 static cvar_t *r_dx12LightBloomScale = NULL;
+static cvar_t *r_dx12LightOcclusion = NULL;
+static cvar_t *r_dx12LightTraceBudget = NULL;
 static qhandle_t dx12_lightBloomMaterial = 0;
+static dx12_light_query_cache_t dx12_lightQueryCache;
+static int dx12_lightTraceTestsThisFrame = 0;
 
 static void DX12_InvalidateGpuLightSelectionCache()
 {
     dx12_cachedGpuLightsValid = qfalse;
     dx12_cachedGpuLightCount = 0;
     dx12_cachedGpuLightTime = -1;
+}
+
+static void DX12_InvalidateLightQueryCache()
+{
+    DX12_ResetLightQueryCache(&dx12_lightQueryCache);
 }
 
 static void DX12_UpdateGpuLightSelectionCache(const refdef_t *fd, const dx12_gpu_light_candidate_t *selected, int selectedCount)
@@ -369,6 +378,20 @@ static void DX12_ResetSkyLightingProfile()
     VectorSet(dx12_skyLighting.fogColor, 0.50f, 0.52f, 0.54f);
     dx12_skyLighting.fogStrength = 0.32f;
     dx12_skyLighting.fogStartFrac = 0.20f;
+}
+
+void DX12_GetActiveSunDirection(vec3_t direction)
+{
+    if (!direction) {
+        return;
+    }
+
+    const vec3_t fallback = { 0.35f, -0.45f, -0.82f };
+    VectorCopy(fallback, direction);
+    if ((!r_dx12SkyLighting || r_dx12SkyLighting->integer) && dx12_skyLighting.active) {
+        VectorCopy(dx12_skyLighting.sunDirection, direction);
+    }
+    DX12_NormalizeVec3(direction, fallback);
 }
 
 static qboolean DX12_TextureLightNameIsBlocked(const char *name)
@@ -1185,48 +1208,20 @@ static void DX12_WriteLightingConstants(const refdef_t *fd)
 void DX12_InitLightingModule()
 {
     r_dx12DynamicLighting = ri.Cvar_Get("r_dx12DynamicLighting", "1", CVAR_ARCHIVE);
-    if (r_dx12DynamicLighting && !r_dx12DynamicLighting->integer) {
-        ri.Cvar_Set("r_dx12DynamicLighting", "1");
-    }
     r_dx12DynamicLightScale = ri.Cvar_Get("r_dx12DynamicLightScale", "1.55", CVAR_ARCHIVE);
-    if (r_dx12DynamicLightScale && (r_dx12DynamicLightScale->value < 1.50f || r_dx12DynamicLightScale->value > 2.10f)) {
-        ri.Cvar_Set("r_dx12DynamicLightScale", "1.55");
-    }
     r_dx12GpuPointLights = ri.Cvar_Get("r_dx12GpuPointLights", "18", CVAR_ARCHIVE);
-    if (r_dx12GpuPointLights && (r_dx12GpuPointLights->integer < 8 || r_dx12GpuPointLights->integer > DX12_GPU_POINT_LIGHTS)) {
-        ri.Cvar_Set("r_dx12GpuPointLights", "18");
-    }
     r_dx12TextureLights = ri.Cvar_Get("r_dx12TextureLights", "1", CVAR_ARCHIVE);
-    if (r_dx12TextureLights && !r_dx12TextureLights->integer) {
-        ri.Cvar_Set("r_dx12TextureLights", "1");
-    }
     r_dx12TextureLightRadius = ri.Cvar_Get("r_dx12TextureLightRadius", "1.00", CVAR_ARCHIVE);
     r_dx12TextureLightStrength = ri.Cvar_Get("r_dx12TextureLightStrength", "0.84", CVAR_ARCHIVE);
     r_dx12TextureLightMax = ri.Cvar_Get("r_dx12TextureLightMax", "14", CVAR_ARCHIVE);
-    if (r_dx12TextureLightRadius && (r_dx12TextureLightRadius->value < 0.94f || r_dx12TextureLightRadius->value > 1.28f)) {
-        ri.Cvar_Set("r_dx12TextureLightRadius", "1.00");
-    }
-    if (r_dx12TextureLightStrength && (r_dx12TextureLightStrength->value < 0.78f || r_dx12TextureLightStrength->value > 1.08f)) {
-        ri.Cvar_Set("r_dx12TextureLightStrength", "0.84");
-    }
-    if (r_dx12TextureLightMax && (r_dx12TextureLightMax->integer < 10 || r_dx12TextureLightMax->integer > 18)) {
-        ri.Cvar_Set("r_dx12TextureLightMax", "14");
-    }
     r_dx12SkyLighting = ri.Cvar_Get("r_dx12SkyLighting", "1", CVAR_ARCHIVE);
-    if (r_dx12SkyLighting && !r_dx12SkyLighting->integer) {
-        ri.Cvar_Set("r_dx12SkyLighting", "1");
-    }
     r_dx12SkyLightScale = ri.Cvar_Get("r_dx12SkyLightScale", "1.00", CVAR_ARCHIVE);
     r_dx12Atmosphere = ri.Cvar_Get("r_dx12Atmosphere", "1", CVAR_ARCHIVE);
-    if (r_dx12Atmosphere && !r_dx12Atmosphere->integer) {
-        ri.Cvar_Set("r_dx12Atmosphere", "1");
-    }
     r_dx12AtmosphereFogScale = ri.Cvar_Get("r_dx12AtmosphereFogScale", "1.00", CVAR_ARCHIVE);
     r_dx12LightBloom = ri.Cvar_Get("r_dx12LightBloom", "1", CVAR_ARCHIVE);
     r_dx12LightBloomScale = ri.Cvar_Get("r_dx12LightBloomScale", "0.62", CVAR_ARCHIVE);
-    if (r_dx12LightBloomScale && (r_dx12LightBloomScale->value < 0.35f || r_dx12LightBloomScale->value > 0.95f)) {
-        ri.Cvar_Set("r_dx12LightBloomScale", "0.62");
-    }
+    r_dx12LightOcclusion = ri.Cvar_Get("r_dx12LightOcclusion", "1", CVAR_ARCHIVE);
+    r_dx12LightTraceBudget = ri.Cvar_Get("r_dx12LightTraceBudget", "96", CVAR_ARCHIVE);
     DX12_ResetSkyLightingProfile();
     dx12_lightStride = DX12_AlignConstantBufferSize(sizeof(dx12_gpu_lighting_constants_t));
     if (!dx12.device || dx12_lightStride == 0) {
@@ -1270,6 +1265,7 @@ void DX12_ShutdownLightingModule()
     dx12_numDynamicLights = 0;
     dx12_numStaticTextureLights = 0;
     DX12_InvalidateGpuLightSelectionCache();
+    DX12_InvalidateLightQueryCache();
     DX12_ClearLightingShadowCascades();
     dx12_dynamicShadowProjection = dx12_shadow_projection_t();
     DX12_ResetSkyLightingProfile();
@@ -1278,6 +1274,7 @@ void DX12_ShutdownLightingModule()
 void DX12_BeginLightingFrame()
 {
     dx12_stats.dynamicLights = dx12_numDynamicLights + dx12_numStaticTextureLights;
+    dx12_lightTraceTestsThisFrame = 0;
 }
 
 void DX12_ClearDynamicLights()
@@ -1285,12 +1282,14 @@ void DX12_ClearDynamicLights()
     dx12_numDynamicLights = 0;
     dx12_stats.dynamicLights = dx12_numStaticTextureLights;
     DX12_InvalidateGpuLightSelectionCache();
+    DX12_InvalidateLightQueryCache();
 }
 
 void DX12_ClearStaticTextureLights()
 {
     dx12_numStaticTextureLights = 0;
     DX12_InvalidateGpuLightSelectionCache();
+    DX12_InvalidateLightQueryCache();
 }
 
 void DX12_AddStaticTextureLight(const vec3_t org, const vec3_t normal, float radius, float r, float g, float b, float intensity)
@@ -1339,6 +1338,7 @@ void DX12_AddStaticTextureLightEx(const vec3_t org, const vec3_t normal, float r
         existing->projection = DX12_ClampFloat(projection, 0.0f, 1.0f);
         existing->bloom = DX12_ClampFloat(bloom, 0.0f, 1.0f);
         DX12_InvalidateGpuLightSelectionCache();
+        DX12_InvalidateLightQueryCache();
         return;
     }
 
@@ -1358,6 +1358,7 @@ void DX12_AddStaticTextureLightEx(const vec3_t org, const vec3_t normal, float r
     light->projection = DX12_ClampFloat(projection, 0.0f, 1.0f);
     light->bloom = DX12_ClampFloat(bloom, 0.0f, 1.0f);
     DX12_InvalidateGpuLightSelectionCache();
+    DX12_InvalidateLightQueryCache();
 }
 
 void DX12_AddDynamicLight(const vec3_t org, float intensity, float r, float g, float b, int type, qboolean additive)
@@ -1391,6 +1392,7 @@ void DX12_AddDynamicLightEx(const vec3_t org, float intensity, float r, float g,
     light->color[1] = DX12_ClampFloat(g * colorScale, 0.0f, 3.0f);
     light->color[2] = DX12_ClampFloat(b * colorScale, 0.0f, 3.0f);
     DX12_InvalidateGpuLightSelectionCache();
+    DX12_InvalidateLightQueryCache();
 }
 
 static float DX12_MaxColorComponent(const vec3_t color)
@@ -1507,6 +1509,13 @@ int DX12_GatherLightSources(const vec3_t pos, vec3_t *lightPos, vec3_t *lightInt
         return 0;
     }
 
+    dx12_stats.lightQueries++;
+    int cachedCount = 0;
+    if (DX12_FindCachedLightQuery(&dx12_lightQueryCache, pos, outLimit, lightPos, lightIntensity, &cachedCount)) {
+        dx12_stats.lightQueryCacheHits++;
+        return cachedCount;
+    }
+
     static const int prefilterLimit = 24;
     dx12_gathered_light_source_t candidates[prefilterLimit] = {};
     int candidateCount = 0;
@@ -1550,14 +1559,24 @@ int DX12_GatherLightSources(const vec3_t pos, vec3_t *lightPos, vec3_t *lightInt
     }
 
     int count = 0;
+    const qboolean occlusionEnabled = (!r_dx12LightOcclusion || r_dx12LightOcclusion->integer) ? qtrue : qfalse;
+    const int traceBudget = DX12_ClampInt(r_dx12LightTraceBudget ? r_dx12LightTraceBudget->integer : 96, 0, 1024);
     for (int i = 0; i < candidateCount && count < outLimit; i++) {
-        if (!DX12_LightLineVisible(pos, candidates[i].origin)) {
-            continue;
+        if (occlusionEnabled) {
+            if (dx12_lightTraceTestsThisFrame >= traceBudget) {
+                break;
+            }
+            dx12_lightTraceTestsThisFrame++;
+            dx12_stats.lightTraceTests++;
+            if (!DX12_LightLineVisible(pos, candidates[i].origin)) {
+                continue;
+            }
         }
         VectorCopy(candidates[i].origin, lightPos[count]);
         VectorCopy(candidates[i].intensity, lightIntensity[count]);
         count++;
     }
+    DX12_StoreLightQuery(&dx12_lightQueryCache, pos, outLimit, lightPos, lightIntensity, count);
     return count;
 }
 

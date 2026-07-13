@@ -49,6 +49,8 @@ static cvar_t *r_dx12ShadowCascadeZBias = NULL;
 static cvar_t *r_dx12DynamicShadows = NULL;
 static cvar_t *r_dx12DynamicShadowStrength = NULL;
 static cvar_t *r_dx12DynamicShadowBias = NULL;
+static cvar_t *r_dx12ShadowStagger = NULL;
+static cvar_t *r_dx12DynamicShadowUpdateRate = NULL;
 
 struct dx12_shadow_caster_cull_t {
     qboolean enabled = qfalse;
@@ -61,6 +63,10 @@ struct dx12_shadow_caster_cull_t {
 };
 
 static dx12_shadow_caster_cull_t dx12_shadowCasterCull;
+static dx12_shadow_view_t dx12_cachedSunShadowViews[DX12_SUN_SHADOW_CASCADES];
+static qboolean dx12_cachedSunShadowValid[DX12_SUN_SHADOW_CASCADES] = {};
+static dx12_shadow_view_t dx12_cachedDynamicShadowView;
+static qboolean dx12_cachedDynamicShadowValid = qfalse;
 
 static float DX12_ShadowClamp(float value, float low, float high)
 {
@@ -141,13 +147,13 @@ static qboolean DX12_ShadowNormalize(vec3_t v)
     return qtrue;
 }
 
-static qboolean DX12_BuildSunShadowAxes(const refdef_t *fd, vec3_t lightForward, vec3_t right, vec3_t lightUp)
+static qboolean DX12_BuildSunShadowAxes(vec3_t lightForward, vec3_t right, vec3_t lightUp)
 {
-    if (!fd || !lightForward || !right || !lightUp) {
+    if (!lightForward || !right || !lightUp) {
         return qfalse;
     }
 
-    VectorSet(lightForward, 0.35f, -0.45f, -0.82f);
+    DX12_GetActiveSunDirection(lightForward);
     if (!DX12_ShadowNormalize(lightForward)) {
         VectorSet(lightForward, 0.35f, -0.45f, -0.82f);
         DX12_ShadowNormalize(lightForward);
@@ -155,10 +161,7 @@ static qboolean DX12_BuildSunShadowAxes(const refdef_t *fd, vec3_t lightForward,
 
     vec3_t upHint = { 0.0f, 0.0f, 1.0f };
     if (fabsf(DotProduct(upHint, lightForward)) > 0.88f) {
-        VectorCopy(fd->viewaxis[2], upHint);
-        if (!DX12_ShadowNormalize(upHint)) {
-            VectorSet(upHint, 0.0f, 1.0f, 0.0f);
-        }
+        VectorSet(upHint, 0.0f, 1.0f, 0.0f);
     }
 
     CrossProduct(upHint, lightForward, right);
@@ -171,6 +174,65 @@ static qboolean DX12_BuildSunShadowAxes(const refdef_t *fd, vec3_t lightForward,
         VectorSet(lightUp, 0.0f, 0.0f, 1.0f);
     }
     return qtrue;
+}
+
+static qboolean DX12_ShadowViewNeedsImmediateRefresh(const dx12_shadow_view_t *cached, const dx12_shadow_view_t *desired)
+{
+    if (!cached || !desired) {
+        return qtrue;
+    }
+    if (fabsf(cached->viewDepthFar - desired->viewDepthFar) > 1.0f ||
+        DotProduct(cached->forward, desired->forward) < 0.9995f ||
+        DotProduct(cached->right, desired->right) < 0.9995f ||
+        DotProduct(cached->up, desired->up) < 0.9995f) {
+        return qtrue;
+    }
+
+    vec3_t delta;
+    VectorSubtract(desired->origin, cached->origin, delta);
+    const float refreshDistance = Q_max(cached->halfSpan * 0.28f, 96.0f);
+    return DotProduct(delta, delta) > refreshDistance * refreshDistance ? qtrue : qfalse;
+}
+
+static qboolean DX12_ShouldRefreshSunCascade(int cascade, const dx12_shadow_view_t *desired)
+{
+    if (cascade < 0 || cascade >= DX12_SUN_SHADOW_CASCADES || !desired || !dx12_cachedSunShadowValid[cascade]) {
+        return qtrue;
+    }
+    if (DX12_ShadowViewNeedsImmediateRefresh(&dx12_cachedSunShadowViews[cascade], desired)) {
+        return qtrue;
+    }
+    if (!r_dx12ShadowStagger || !r_dx12ShadowStagger->integer || cascade == 0) {
+        return qtrue;
+    }
+
+    const UINT64 frame = dx12_stats.frameNumber;
+    if (cascade == 1) {
+        return (frame & 1u) == 0u ? qtrue : qfalse;
+    }
+    return (frame & 3u) == 1u ? qtrue : qfalse;
+}
+
+static qboolean DX12_ShouldRefreshDynamicShadow(const dx12_shadow_view_t *desired)
+{
+    if (!desired || !dx12_cachedDynamicShadowValid ||
+        desired->sourceIndex != dx12_cachedDynamicShadowView.sourceIndex) {
+        return qtrue;
+    }
+
+    vec3_t delta;
+    VectorSubtract(desired->origin, dx12_cachedDynamicShadowView.origin, delta);
+    const float immediateDistance = Q_max(desired->radius * 0.35f, 128.0f);
+    if (DotProduct(delta, delta) > immediateDistance * immediateDistance ||
+        DotProduct(desired->forward, dx12_cachedDynamicShadowView.forward) < 0.96f) {
+        return qtrue;
+    }
+
+    const int updateRate = DX12_ShadowClampInt(
+        r_dx12DynamicShadowUpdateRate ? r_dx12DynamicShadowUpdateRate->integer : 2,
+        1,
+        4);
+    return updateRate <= 1 || (dx12_stats.frameNumber % (UINT64)updateRate) == 0 ? qtrue : qfalse;
 }
 
 static void DX12_FrustumCornerForDepth(const refdef_t *fd, float depth, float rightSign, float upSign, vec3_t out)
@@ -271,7 +333,7 @@ static int DX12_BuildSunShadowCascadeViews(const refdef_t *fd, dx12_shadow_view_
     vec3_t lightForward;
     vec3_t right;
     vec3_t lightUp;
-    if (!DX12_BuildSunShadowAxes(fd, lightForward, right, lightUp)) {
+    if (!DX12_BuildSunShadowAxes(lightForward, right, lightUp)) {
         return 0;
     }
 
@@ -333,10 +395,7 @@ static qboolean DX12_BuildDynamicShadowView(const refdef_t *fd, dx12_shadow_view
 
     vec3_t upHint = { 0.0f, 0.0f, 1.0f };
     if (fabsf(DotProduct(upHint, forward)) > 0.86f) {
-        VectorCopy(fd->viewaxis[2], upHint);
-        if (!DX12_ShadowNormalize(upHint)) {
-            VectorSet(upHint, 0.0f, 1.0f, 0.0f);
-        }
+        VectorSet(upHint, 0.0f, 1.0f, 0.0f);
     }
 
     vec3_t right;
@@ -510,34 +569,29 @@ static qboolean DX12_CreateShadowDepthMap(UINT size, const char *label, ComPtr<I
 void DX12_InitShadowModule()
 {
     r_dx12Shadows = ri.Cvar_Get("r_dx12Shadows", "1", CVAR_ARCHIVE);
-    if (r_dx12Shadows && !r_dx12Shadows->integer) {
-        ri.Cvar_Set("r_dx12Shadows", "1");
-    }
     r_dx12SunShadows = ri.Cvar_Get("r_dx12SunShadows", "1", CVAR_ARCHIVE);
-    if (r_dx12SunShadows && !r_dx12SunShadows->integer) {
-        ri.Cvar_Set("r_dx12SunShadows", "1");
-    }
     r_dx12ShadowDistance = ri.Cvar_Get("r_dx12ShadowDistance", "5200", CVAR_ARCHIVE);
     r_dx12ShadowStrength = ri.Cvar_Get("r_dx12ShadowStrength", "0.78", CVAR_ARCHIVE);
-    if (r_dx12ShadowStrength && r_dx12ShadowStrength->value < 0.70f) {
-        ri.Cvar_Set("r_dx12ShadowStrength", "0.78");
-    }
-    r_dx12ShadowBias = ri.Cvar_Get("r_dx12ShadowBias", "0.0028", CVAR_ARCHIVE);
+    r_dx12ShadowBias = ri.Cvar_Get("r_dx12ShadowBias", "0.00055", CVAR_ARCHIVE);
     r_dx12ShadowCascades = ri.Cvar_Get("r_dx12ShadowCascades", "3", CVAR_ARCHIVE);
     r_dx12ShadowMapSize = ri.Cvar_Get("r_dx12ShadowMapSize", "1536", CVAR_ARCHIVE);
     r_dx12ShadowCascadeZNear = ri.Cvar_Get("r_dx12ShadowCascadeZNear", "4", CVAR_ARCHIVE);
     r_dx12ShadowCascadeZFar = ri.Cvar_Get("r_dx12ShadowCascadeZFar", "5200", CVAR_ARCHIVE);
     r_dx12ShadowCascadeZBias = ri.Cvar_Get("r_dx12ShadowCascadeZBias", "-256", CVAR_ARCHIVE);
     r_dx12DynamicShadows = ri.Cvar_Get("r_dx12DynamicShadows", "1", CVAR_ARCHIVE);
-    if (r_dx12DynamicShadows && !r_dx12DynamicShadows->integer) {
-        ri.Cvar_Set("r_dx12DynamicShadows", "1");
-    }
     r_dx12DynamicShadowStrength = ri.Cvar_Get("r_dx12DynamicShadowStrength", "0.78", CVAR_ARCHIVE);
-    if (r_dx12DynamicShadowStrength && r_dx12DynamicShadowStrength->value < 0.74f) {
-        ri.Cvar_Set("r_dx12DynamicShadowStrength", "0.78");
+    r_dx12DynamicShadowBias = ri.Cvar_Get("r_dx12DynamicShadowBias", "0.00090", CVAR_ARCHIVE);
+    r_dx12ShadowStagger = ri.Cvar_Get("r_dx12ShadowStagger", "1", CVAR_ARCHIVE);
+    r_dx12DynamicShadowUpdateRate = ri.Cvar_Get("r_dx12DynamicShadowUpdateRate", "2", CVAR_ARCHIVE);
+    if (r_dx12ShadowBias && r_dx12ShadowBias->value >= 0.0027f && r_dx12ShadowBias->value <= 0.0029f) {
+        ri.Cvar_Set("r_dx12ShadowBias", "0.00055");
     }
-    r_dx12DynamicShadowBias = ri.Cvar_Get("r_dx12DynamicShadowBias", "0.0040", CVAR_ARCHIVE);
+    if (r_dx12DynamicShadowBias && r_dx12DynamicShadowBias->value >= 0.0039f && r_dx12DynamicShadowBias->value <= 0.0041f) {
+        ri.Cvar_Set("r_dx12DynamicShadowBias", "0.00090");
+    }
     dx12_shadowReady = qfalse;
+    memset(dx12_cachedSunShadowValid, 0, sizeof(dx12_cachedSunShadowValid));
+    dx12_cachedDynamicShadowValid = qfalse;
     if (!r_dx12Shadows || !r_dx12Shadows->integer) {
         return;
     }
@@ -588,8 +642,10 @@ void DX12_InitShadowModule()
 
     for (int i = 0; i < DX12_SUN_SHADOW_CASCADES; i++) {
         dx12_shadowStates[i] = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        dx12_cachedSunShadowValid[i] = qfalse;
     }
     dx12_dynamicShadowState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    dx12_cachedDynamicShadowValid = qfalse;
     dx12_shadowReady = qtrue;
     dx12_stats.shadowMaps = DX12_SUN_SHADOW_CASCADES + 1;
 }
@@ -600,6 +656,7 @@ void DX12_ShutdownShadowModule()
         dx12_shadowMaps[i].Reset();
         dx12_shadowSrvIndices[i] = (UINT)-1;
         dx12_shadowStates[i] = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        dx12_cachedSunShadowValid[i] = qfalse;
     }
     dx12_dynamicShadowMap.Reset();
     dx12_shadowDsvHeap.Reset();
@@ -607,13 +664,14 @@ void DX12_ShutdownShadowModule()
     dx12_dynamicShadowSrvGpu = D3D12_GPU_DESCRIPTOR_HANDLE();
     dx12_dynamicShadowSrvIndex = (UINT)-1;
     dx12_dynamicShadowState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    dx12_cachedDynamicShadowValid = qfalse;
     dx12_shadowReady = qfalse;
     dx12_stats.shadowMaps = 0;
 }
 
 void DX12_BeginShadowFrame()
 {
-    dx12_stats.shadowMaps = dx12_shadowReady ? DX12_SUN_SHADOW_CASCADES + 1 : 0;
+    dx12_stats.shadowMaps = 0;
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE DX12_ShadowSrvHandle()
@@ -628,6 +686,7 @@ qboolean DX12_ShadowResourcesReady()
 
 static void DX12_DisableShadowProjections(const refdef_t *fd)
 {
+    dx12_stats.shadowMaps = 0;
     DX12_SetShadowCasterCull(qfalse, NULL, NULL, NULL, NULL, 1.0f, 1.0f);
     DX12_ClearLightingShadowCascades();
     DX12_SetLightingDynamicShadowProjection(qfalse, -1, NULL, NULL, NULL, NULL, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f);
@@ -669,15 +728,22 @@ void DX12_RenderShadows(const refdef_t *fd)
         return;
     }
 
-    dx12_shadow_view_t shadowViews[DX12_SUN_SHADOW_CASCADES] = {};
+    dx12_shadow_view_t desiredShadowViews[DX12_SUN_SHADOW_CASCADES] = {};
     const int sunCascadeCount =
-        (r_dx12SunShadows && r_dx12SunShadows->integer) ? DX12_BuildSunShadowCascadeViews(fd, shadowViews) : 0;
+        (r_dx12SunShadows && r_dx12SunShadows->integer) ? DX12_BuildSunShadowCascadeViews(fd, desiredShadowViews) : 0;
+    dx12_shadow_view_t shadowViews[DX12_SUN_SHADOW_CASCADES] = {};
 
     const UINT dsvStep = dx12.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
     D3D12_CPU_DESCRIPTOR_HANDLE firstDsvHandle = dx12_shadowDsvHeap->GetCPUDescriptorHandleForHeapStart();
     if (sunCascadeCount > 0) {
         dx12.commandList->SetPipelineState(dx12.shadowDepthPso.Get());
         for (int cascade = 0; cascade < sunCascadeCount; cascade++) {
+            const qboolean refresh = DX12_ShouldRefreshSunCascade(cascade, &desiredShadowViews[cascade]);
+            if (!refresh) {
+                shadowViews[cascade] = dx12_cachedSunShadowViews[cascade];
+                continue;
+            }
+            shadowViews[cascade] = desiredShadowViews[cascade];
             DX12_TransitionShadow(cascade, D3D12_RESOURCE_STATE_DEPTH_WRITE);
 
             D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle = firstDsvHandle;
@@ -686,35 +752,52 @@ void DX12_RenderShadows(const refdef_t *fd)
             DX12_SetShadowConstants(&shadowViews[cascade]);
             DX12_SetShadowCasterCull(qtrue, shadowViews[cascade].origin, shadowViews[cascade].forward, shadowViews[cascade].right, shadowViews[cascade].up, shadowViews[cascade].halfSpan, shadowViews[cascade].depthSpan);
             DX12_RenderShadowCastersForView(fd);
+            dx12_stats.shadowPasses++;
             DX12_SetShadowCasterCull(qfalse, NULL, NULL, NULL, NULL, 1.0f, 1.0f);
 
             DX12_TransitionShadow(cascade, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            dx12_cachedSunShadowViews[cascade] = shadowViews[cascade];
+            dx12_cachedSunShadowValid[cascade] = qtrue;
         }
     }
+    for (int cascade = sunCascadeCount; cascade < DX12_SUN_SHADOW_CASCADES; cascade++) {
+        dx12_cachedSunShadowValid[cascade] = qfalse;
+    }
 
+    dx12_shadow_view_t desiredDynamicShadowView;
     dx12_shadow_view_t dynamicShadowView;
     const qboolean dynamicShadowEnabled =
-        (r_dx12DynamicShadows && r_dx12DynamicShadows->integer && DX12_BuildDynamicShadowView(fd, &dynamicShadowView)) ? qtrue : qfalse;
+        (r_dx12DynamicShadows && r_dx12DynamicShadows->integer && DX12_BuildDynamicShadowView(fd, &desiredDynamicShadowView)) ? qtrue : qfalse;
     if (dynamicShadowEnabled) {
-        DX12_TransitionDynamicShadow(D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        const qboolean refreshDynamic = DX12_ShouldRefreshDynamicShadow(&desiredDynamicShadowView);
+        dynamicShadowView = refreshDynamic ? desiredDynamicShadowView : dx12_cachedDynamicShadowView;
+        if (refreshDynamic) {
+            DX12_TransitionDynamicShadow(D3D12_RESOURCE_STATE_DEPTH_WRITE);
 
-        D3D12_CPU_DESCRIPTOR_HANDLE dynamicDsvHandle = firstDsvHandle;
-        dynamicDsvHandle.ptr += (SIZE_T)DX12_SUN_SHADOW_CASCADES * dsvStep;
-        DX12_SetShadowRenderTarget(dynamicDsvHandle, DX12_DYNAMIC_SHADOW_MAP_SIZE);
-        dx12.commandList->SetPipelineState(dx12.shadowDepthPso.Get());
-        DX12_SetShadowConstants(&dynamicShadowView);
-        DX12_SetShadowCasterCull(qtrue, dynamicShadowView.origin, dynamicShadowView.forward, dynamicShadowView.right, dynamicShadowView.up, dynamicShadowView.halfSpan, dynamicShadowView.depthSpan);
-        DX12_RenderShadowCastersForView(fd);
-        DX12_SetShadowCasterCull(qfalse, NULL, NULL, NULL, NULL, 1.0f, 1.0f);
+            D3D12_CPU_DESCRIPTOR_HANDLE dynamicDsvHandle = firstDsvHandle;
+            dynamicDsvHandle.ptr += (SIZE_T)DX12_SUN_SHADOW_CASCADES * dsvStep;
+            DX12_SetShadowRenderTarget(dynamicDsvHandle, DX12_DYNAMIC_SHADOW_MAP_SIZE);
+            dx12.commandList->SetPipelineState(dx12.shadowDepthPso.Get());
+            DX12_SetShadowConstants(&dynamicShadowView);
+            DX12_SetShadowCasterCull(qtrue, dynamicShadowView.origin, dynamicShadowView.forward, dynamicShadowView.right, dynamicShadowView.up, dynamicShadowView.halfSpan, dynamicShadowView.depthSpan);
+            DX12_RenderShadowCastersForView(fd);
+            dx12_stats.shadowPasses++;
+            DX12_SetShadowCasterCull(qfalse, NULL, NULL, NULL, NULL, 1.0f, 1.0f);
 
-        DX12_TransitionDynamicShadow(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            DX12_TransitionDynamicShadow(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            dx12_cachedDynamicShadowView = dynamicShadowView;
+            dx12_cachedDynamicShadowValid = qtrue;
+        }
+    } else {
+        dx12_cachedDynamicShadowValid = qfalse;
     }
 
     DX12_SetShadowCasterCull(qfalse, NULL, NULL, NULL, NULL, 1.0f, 1.0f);
     DX12_RestoreSceneTargets();
+    dx12_stats.shadowMaps = sunCascadeCount + (dynamicShadowEnabled ? 1 : 0);
 
     const float strength = DX12_ShadowClamp(r_dx12ShadowStrength ? r_dx12ShadowStrength->value : 0.78f, 0.0f, 0.92f);
-    const float bias = DX12_ShadowClamp(r_dx12ShadowBias ? r_dx12ShadowBias->value : 0.0028f, 0.0f, 0.05f);
+    const float bias = DX12_ShadowClamp(r_dx12ShadowBias ? r_dx12ShadowBias->value : 0.00055f, 0.0f, 0.01f);
     DX12_ClearLightingShadowCascades();
     const float sunTexel = dx12_shadowMapSize > 0 ? 1.0f / (float)dx12_shadowMapSize : 1.0f / (float)DX12_DEFAULT_SHADOW_MAP_SIZE;
     for (int cascade = 0; cascade < sunCascadeCount; cascade++) {
@@ -722,7 +805,7 @@ void DX12_RenderShadows(const refdef_t *fd)
     }
     if (dynamicShadowEnabled) {
         const float dynamicStrength = DX12_ShadowClamp(r_dx12DynamicShadowStrength ? r_dx12DynamicShadowStrength->value : 0.78f, 0.0f, 0.90f);
-        const float dynamicBias = DX12_ShadowClamp(r_dx12DynamicShadowBias ? r_dx12DynamicShadowBias->value : 0.0040f, 0.0f, 0.05f);
+        const float dynamicBias = DX12_ShadowClamp(r_dx12DynamicShadowBias ? r_dx12DynamicShadowBias->value : 0.00090f, 0.0f, 0.01f);
         DX12_SetLightingDynamicShadowProjection(qtrue, dynamicShadowView.sourceIndex, dynamicShadowView.origin, dynamicShadowView.forward, dynamicShadowView.right, dynamicShadowView.up, dynamicShadowView.halfSpan, dynamicShadowView.invDepth, dynamicShadowView.radius, dynamicStrength, dynamicBias);
     } else {
         DX12_SetLightingDynamicShadowProjection(qfalse, -1, NULL, NULL, NULL, NULL, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f);

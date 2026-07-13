@@ -85,6 +85,10 @@ void DX12_BeginFrameStats()
     dx12_stats.dynamicBoneCacheMisses = 0;
     dx12_stats.dynamicLights = 0;
     dx12_stats.shadowMaps = 0;
+    dx12_stats.shadowPasses = 0;
+    dx12_stats.lightQueries = 0;
+    dx12_stats.lightQueryCacheHits = 0;
+    dx12_stats.lightTraceTests = 0;
 }
 
 void DX12_EndFrameStats()
@@ -191,11 +195,14 @@ void DX12_DrawDiagnosticsOverlay()
     char buffer[160];
     float y = 24.0f;
 
-    DX12_DrawBox(14.0f, 14.0f, 640.0f, line * 19.0f + 24.0f, bg);
+    DX12_DrawBox(14.0f, 14.0f, 700.0f, line * 21.0f + 24.0f, bg);
 
     DX12_DrawDebugText(28.0f, y, "DX12 DIAG DEL", scale, title);
     y += line;
     Com_sprintf(buffer, sizeof(buffer), "FPS %.1f  MS %.1f", dx12_stats.fps, dx12_stats.frameMs);
+    DX12_DrawDebugText(28.0f, y, buffer, scale, text);
+    y += line;
+    Com_sprintf(buffer, sizeof(buffer), "PRESENT %.2f WAIT %.2f", dx12_stats.presentMs, dx12_stats.gpuWaitMs);
     DX12_DrawDebugText(28.0f, y, buffer, scale, text);
     y += line;
     Com_sprintf(buffer, sizeof(buffer), "RES %d X %d", glConfig.vidWidth, glConfig.vidHeight);
@@ -234,7 +241,10 @@ void DX12_DrawDiagnosticsOverlay()
     Com_sprintf(buffer, sizeof(buffer), "SCENE ENT %d POLY %d SPR %d", dx12_stats.sceneEntities, dx12_stats.scenePolys, dx12_stats.sceneSprites);
     DX12_DrawDebugText(28.0f, y, buffer, scale, text);
     y += line;
-    Com_sprintf(buffer, sizeof(buffer), "LIGHTS %d SHADOW %d", dx12_stats.dynamicLights, dx12_stats.shadowMaps);
+    Com_sprintf(buffer, sizeof(buffer), "LIGHTS %d SHADOW %d/%d", dx12_stats.dynamicLights, dx12_stats.shadowPasses, dx12_stats.shadowMaps);
+    DX12_DrawDebugText(28.0f, y, buffer, scale, text);
+    y += line;
+    Com_sprintf(buffer, sizeof(buffer), "LQUERY %d HIT %d TRACE %d", dx12_stats.lightQueries, dx12_stats.lightQueryCacheHits, dx12_stats.lightTraceTests);
     DX12_DrawDebugText(28.0f, y, buffer, scale, text);
     y += line;
     Com_sprintf(buffer, sizeof(buffer), "SKIN GPU %d CPU %d BONE %d/%d", dx12_stats.dynamicGpuSkinSurfaces, dx12_stats.dynamicCpuSkinSurfaces, dx12_stats.dynamicBoneCacheHits, dx12_stats.dynamicBoneCacheMisses);
