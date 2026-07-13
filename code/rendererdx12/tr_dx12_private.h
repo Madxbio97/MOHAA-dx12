@@ -94,6 +94,7 @@ struct dx12_material_t {
     bool unlit = false;
     bool hasCutoutAlpha = false;
     bool hasBlendedAlpha = false;
+    bool waterReflection = false;
     int tcGen = 0;
     float tcScaleS = 1.0f;
     float tcScaleT = 1.0f;
@@ -139,6 +140,7 @@ struct dx12_shader_alias_layer_t {
     bool depthBias = false;
     bool twoSided = false;
     bool forceOpaque = false;
+    bool waterReflection = false;
     int tcGen = 0;
     float tcScaleS = 1.0f;
     float tcScaleT = 1.0f;
@@ -183,6 +185,7 @@ struct dx12_shader_alias_t {
     bool depthBias = false;
     bool twoSided = false;
     bool forceOpaque = false;
+    bool waterReflection = false;
     int tcGen = 0;
     float tcScaleS = 1.0f;
     float tcScaleT = 1.0f;
